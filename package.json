@@ -1,0 +1,76 @@
+{
+  "name": "coffee-time",
+  "publisher": "coffee-time-dev",
+  "displayName": "Coffee Time",
+  "description": "Cross-app interruption + one-click auto-auth for CLI AI tools (Claude Code, Aider). Never stare at your terminal again.",
+  "icon": "media/icon.png",
+  "keywords": ["AI", "Claude", "Aider", "CLI", "terminal", "notification", "auto-authorize"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lydiahu0109/coffee-time"
+  },
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "enabledApiProposals": [
+    "terminalDataWriteEvent",
+    "terminalShellIntegration"
+  ],
+  "activationEvents": [
+    "onView:coffeeTimeView",
+    "onCommand:coffeeTime.simulateAuth"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Coffee Time",
+      "properties": {
+        "coffeeTime.trustedPaths": {
+          "type": "array",
+          "default": [],
+          "items": { "type": "string" },
+          "description": "File paths that are trusted for one-click auto-authorization (supports glob patterns)."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "coffeeTime.simulateAuth",
+        "title": "Simulate Auth Request",
+        "category": "Coffee Time"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "coffeeTimeContainer",
+          "title": "Coffee Time",
+          "icon": "media/coffee.svg"
+        }
+      ]
+    },
+    "views": {
+      "coffeeTimeContainer": [
+        {
+          "id": "coffeeTimeView",
+          "name": "Status Monitor",
+          "type": "webview"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.74.0",
+    "typescript": "^5.3.0"
+  }
+}
