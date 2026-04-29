@@ -26,8 +26,35 @@ function stripAnsi(text: string): string {
     .replace(/\x1B[\x20-\x2f][\x30-\x7e]/g, '');     // intermediate + final byte sequences
 }
 
-/** Common AI-authorisation prompt keywords — case-insensitive, covers most CLI tools. */
-const AUTH_PATTERNS = /may i run|confirm|do you want to|would you like to|press enter to|type ['"]?y['"]? to continue|allow\?|approve\?|shall i proceed|continue\?|save file to continue|allow all edits/i;
+/**
+ * Detect CLI interaction patterns used by AI tools (Claude Code, Aider, etc.).
+ *
+ * Pattern A — Numbered menu:
+ *   Lines like "1. Yes", "> 1. Yes", "1) Yes" followed by a "2." option.
+ *   The {0,55} line-length guard avoids matching code comments like
+ *   "// Step 1. Initialize the module".
+ *   Reply: '1' to select the first option.
+ *
+ * Pattern B — Classic confirmation:
+ *   (y/N) or [Y/n] anywhere in the output.
+ *   Reply: 'y' to confirm.
+ */
+function detectInteraction(text: string): { type: 'menu' | 'confirm'; reply: string } | null {
+  const stripped = stripAnsi(text);
+
+  const hasOption1 = /(?:^|\n|\r)\s*(?:>\s*)?1[.)]\s+\S.{0,55}$/m.test(stripped);
+  const hasOption2 = /(?:^|\n|\r)\s*(?:>\s*)?2[.)]\s+\S.{0,55}$/m.test(stripped);
+
+  if (hasOption1 && hasOption2) {
+    return { type: 'menu', reply: '1' };
+  }
+
+  if (/\([yY]\s*\/\s*[nN]\)|\[[yY]\s*\/\s*[nN]\]/.test(stripped)) {
+    return { type: 'confirm', reply: 'y' };
+  }
+
+  return null;
+}
 
 /** Task-completion keywords. */
 const FINISHED_PATTERNS = /done!|task completed|successfully updated|execution finished|build successful|all done|finished/i;
@@ -337,7 +364,6 @@ class TerminalMonitor {
               return;
             }
 
-            const termName = event.terminal.name || 'unknown';
             let buffer = this._buffers.get(event.terminal) || '';
             buffer += event.data;
 
@@ -345,14 +371,14 @@ class TerminalMonitor {
             const clean = stripAnsi(buffer);
             const compact = clean.replace(/\s+/g, ' ').trim();
 
-
-            // Match common AI authorization prompts
-            if (AUTH_PATTERNS.test(compact)) {
+            // Detect CLI interaction patterns (numbered menu or y/N confirmation)
+            const interaction = detectInteraction(clean);
+            if (interaction) {
               const paths = extractFilePaths(clean);
               const trustedPaths = vscode.workspace.getConfiguration('coffeeTime').get<string[]>('trustedPaths', []);
               const isTrusted = isPathTrusted(paths, trustedPaths);
               this._buffers.set(event.terminal, ''); // 立刻清空，防止重复触发
-              this._triggerAuth(isTrusted, paths);
+              this._triggerAuth(isTrusted, paths, interaction.reply);
               return;
             }
 
@@ -417,12 +443,13 @@ class TerminalMonitor {
             const clean = stripAnsi(this._fallbackBuffer);
             const compact = clean.replace(/\s+/g, ' ').trim();
 
-            if (AUTH_PATTERNS.test(compact)) {
+            const interaction = detectInteraction(clean);
+            if (interaction) {
               const paths = extractFilePaths(clean);
               const trustedPaths = vscode.workspace.getConfiguration('coffeeTime').get<string[]>('trustedPaths', []);
               const isTrusted = isPathTrusted(paths, trustedPaths);
               this._fallbackBuffer = '';
-              this._triggerAuth(isTrusted, paths);
+              this._triggerAuth(isTrusted, paths, interaction.reply);
               break;
             }
 
@@ -461,7 +488,7 @@ class TerminalMonitor {
     this._triggerAuth(false, []);
   }
 
-  private _triggerAuth(isTrusted = false, contextPaths: string[] = []) {
+  private _triggerAuth(isTrusted = false, contextPaths: string[] = [], replyChar = 'y') {
     if (this._isAuthTriggered) {
       return;
     }
@@ -478,18 +505,16 @@ class TerminalMonitor {
       this._clearAuthState();
     }, 30000);
 
-    // ── 动态上下文注入 ──────────────────────────────────────────────────
+    // ── 动态上下文注入（兜底） ──────────────────────────────────────────
     const displayPath = contextPaths.length > 0 ? contextPaths[0] : undefined;
     const alertMessage = displayPath
-      ? `AI 请求修改文件：${displayPath}`
-      : 'AI 正在等待授权';
+      ? `AI 请求修改文件：${displayPath}${isTrusted ? '（已信任路径）' : ''}`
+      : 'AI正在请求执行命令或修改文件';
 
     // 安全转义：AppleScript 字符串中的 " 需要转义为 \"
     const escapedMessage = alertMessage.replace(/"/g, '\\"');
 
     // ── AppleScript 串行执行：语音先播报，弹窗后阻断 ─────────────────────
-    // 使用单条 osascript 命令携带多个 -e 参数，让系统原生排队执行。
-    // 先 say "Ready"，等语音结束后再 display alert，彻底解决截断问题。
     const sayScript = 'say "Ready"';
     const alertScript = `display alert "Coffee Time" message "${escapedMessage}" buttons {"同意执行", "查看终端", "取消"} default button "同意执行"`;
 
@@ -511,7 +536,7 @@ class TerminalMonitor {
       if (result.includes('同意执行')) {
         const activeTerminal = vscode.window.activeTerminal;
         if (activeTerminal) {
-          activeTerminal.sendText('y');
+          activeTerminal.sendText(replyChar);
         } else {
           vscode.window.showWarningMessage('Coffee Time: No active terminal found to send authorization.');
         }
@@ -520,7 +545,6 @@ class TerminalMonitor {
         if (activeTerminal) {
           activeTerminal.show();
         }
-      } else {
       }
 
       this._isAuthTriggered = false;
